@@ -21,7 +21,7 @@ async function loadProducts(){
   const status=document.createElement("td");status.textContent=p.status;row.append(status);
   const actions=document.createElement("td");
   if(p.status!=="approved"){const approve=document.createElement("button");approve.className="secondary-button";approve.textContent="Approve product";approve.onclick=()=>approveProduct(p.id);actions.append(approve);}
-  const archive=document.createElement("button");archive.className="secondary-button";archive.textContent="Archive";archive.onclick=()=>archiveProduct(p.id);actions.append(archive);
+  (p.affiliate_links||[]).filter(l=>l.status==="pending").forEach(l=>{const b=document.createElement("button");b.className="secondary-button";b.textContent="Approve affiliate link";b.onclick=()=>approveAffiliateLink(l.id);actions.append(b);});const archive=document.createElement("button");archive.className="secondary-button";archive.textContent="Archive";archive.onclick=()=>archiveProduct(p.id);actions.append(archive);
   row.append(actions);tbody.append(row);
  });
  table.append(tbody);$("productList").replaceChildren(table);
@@ -33,6 +33,7 @@ async function approveProduct(id){
  say("formMessage","Product approved. Affiliate links remain pending until separately reviewed and approved.");
  loadProducts();
 }
+async function approveAffiliateLink(id){const {data:user}=await db.auth.getUser();const {error}=await db.from("affiliate_links").update({status:"approved",approved_by:user.user.id,approved_at:new Date().toISOString()}).eq("id",id);if(error){say("formMessage",error.message);return;}say("formMessage","Affiliate link approved.");loadProducts();}
 async function archiveProduct(id){const {error}=await db.from("products").update({status:"archived"}).eq("id",id);if(error){say("formMessage",error.message);return;}loadProducts();}
 $("loginForm").addEventListener("submit",async e=>{
  e.preventDefault();say("loginMessage","Signing in…");
