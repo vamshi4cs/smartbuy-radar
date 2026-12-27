@@ -38,7 +38,7 @@ $("loginForm").addEventListener("submit",async e=>{
  e.preventDefault();say("loginMessage","Signing in…");
  const {error}=await db.auth.signInWithPassword({email:$("email").value,password:$("password").value});
  if(error){say("loginMessage",error.message);return;}
- login.hidden=true;app.hidden=false;loadProducts();
+ login.hidden=true;app.hidden=false;loadProducts();loadOps();
 });
 $("logout").addEventListener("click",async()=>{await db.auth.signOut();app.hidden=true;login.hidden=false;});
 $("productForm").addEventListener("submit",async e=>{
@@ -59,5 +59,41 @@ $("productForm").addEventListener("submit",async e=>{
  }
  e.target.reset();say("formMessage","Draft saved. Verify all three translations, price, seller and terms before approving.");loadProducts();
 });
-db.auth.getSession().then(({data})=>{if(data.session){login.hidden=true;app.hidden=false;loadProducts();}});
+db.auth.getSession().then(({data})=>{if(data.session){login.hidden=true;app.hidden=false;loadProducts();loadOps();}});
+
+async function loadOps(){await Promise.all([loadProgrammes(),loadPriceQueue(),loadRevenue()]);}
+async function loadProgrammes(){
+ const box=$("programmeList");if(!box)return;
+ const {data,error}=await db.from("affiliate_programs").select("*").order("created_at",{ascending:false});
+ if(error){box.textContent=error.message;return;}if(!data.length){box.textContent="No affiliate programmes recorded.";return;}
+ const table=document.createElement("table");table.className="admin-list";table.innerHTML="<tr><th>Programme</th><th>Network</th><th>Status</th></tr>";
+ data.forEach(p=>{const r=document.createElement("tr");[p.name,p.network,p.status].forEach(v=>{const c=document.createElement("td");c.textContent=v;r.append(c);});table.append(r);});box.replaceChildren(table);
+}
+$("programmeForm")?.addEventListener("submit",async e=>{
+ e.preventDefault();const {error}=await db.from("affiliate_programs").insert({name:$("programmeName").value.trim(),network:$("programmeNetwork").value.trim(),programme_url:$("programmeUrl").value||null,status:$("programmeStatus").value,notes:$("programmeNotes").value});
+ if(error){say("formMessage",error.message);return;}e.target.reset();say("formMessage","Affiliate programme saved.");loadProgrammes();
+});
+async function loadPriceQueue(){
+ const box=$("priceQueue");if(!box)return;
+ const {data,error}=await db.from("price_update_tasks").select("id,product_id,due_at,status,products(slug)").order("due_at",{ascending:true}).limit(50);
+ if(error){box.textContent="Run supabase/phase2.sql to enable price queue. "+error.message;return;}if(!data.length){box.textContent="No price checks due.";return;}
+ const table=document.createElement("table");table.className="admin-list";table.innerHTML="<tr><th>Product</th><th>Due</th><th>Status</th><th>Action</th></tr>";
+ data.forEach(t=>{const r=document.createElement("tr");const n=document.createElement("td");n.textContent=t.products?.slug||t.product_id;r.append(n);const d=document.createElement("td");d.textContent=new Date(t.due_at).toLocaleDateString();r.append(d);const s=document.createElement("td");s.textContent=t.status;r.append(s);const c=document.createElement("td");if(t.status==="due"){const b=document.createElement("button");b.className="secondary-button";b.textContent="Mark checked";b.onclick=async()=>{const {error}=await db.from("price_update_tasks").update({status:"verified",reviewed_at:new Date().toISOString()}).eq("id",t.id);if(error)say("formMessage",error.message);else loadPriceQueue();};c.append(b);}r.append(c);table.append(r);});box.replaceChildren(table);
+}
+async function loadRevenue(){
+ const box=$("revenueSummary");if(!box)return;
+ const [links,events]=await Promise.all([db.from("affiliate_links").select("id,retailer,status").eq("status","approved"),db.from("conversion_events").select("order_amount,commission_amount,conversion_status,retailer,converted_at").order("converted_at",{ascending:false}).limit(100)]);
+ if(links.error||events.error){box.textContent="Run supabase/phase2.sql to enable analytics. "+(links.error||events.error).message;return;}
+ const select=$("conversionLink");select.replaceChildren();links.data.forEach(l=>{const o=document.createElement("option");o.value=l.id;o.textContent=l.retailer+" ("+l.id.slice(0,8)+")";select.append(o);});
+ const rows=events.data,confirmed=rows.filter(x=>x.conversion_status==="approved").reduce((s,x)=>s+Number(x.commission_amount||0),0),pending=rows.filter(x=>x.conversion_status==="pending").reduce((s,x)=>s+Number(x.commission_amount||0),0);
+ box.textContent="Confirmed commission: ₹"+confirmed.toFixed(2)+" · Pending: ₹"+pending.toFixed(2)+" · Imported conversions: "+rows.length+". Manually imported network reports only.";
+ const table=document.createElement("table");table.className="admin-list";table.innerHTML="<tr><th>Retailer</th><th>Commission</th><th>Status</th><th>Date</th></tr>";
+ rows.forEach(e=>{const r=document.createElement("tr");[e.retailer,"₹"+Number(e.commission_amount).toFixed(2),e.conversion_status,new Date(e.converted_at).toLocaleDateString()].forEach(v=>{const c=document.createElement("td");c.textContent=v;r.append(c);});table.append(r);});$("conversionList").replaceChildren(table);
+}
+$("saveConversion")?.addEventListener("click",async()=>{
+ const linkId=$("conversionLink").value,retailer=$("conversionRetailer").value.trim();if(!linkId||!retailer){say("formMessage","Select an approved affiliate link and enter retailer name.");return;}
+ const {data:link}=await db.from("affiliate_links").select("product_id").eq("id",linkId).single();
+ const {error}=await db.from("conversion_events").insert({affiliate_link_id:linkId,product_id:link?.product_id,retailer,order_reference:$("orderReference").value||null,order_amount:Number($("orderAmount").value||0),commission_amount:Number($("commissionAmount").value||0),conversion_status:$("conversionStatus").value,import_notes:"Manually imported from affiliate network report."});
+ if(error){say("formMessage",error.message);return;}say("formMessage","Conversion report row saved.");loadRevenue();
+});
 })();
