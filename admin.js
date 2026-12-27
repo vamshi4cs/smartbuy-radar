@@ -60,6 +60,47 @@ $("productForm").addEventListener("submit",async e=>{
  }
  e.target.reset();say("formMessage","Draft saved. Verify all three translations, price, seller and terms before approving.");loadProducts();
 });
+
+// Bulk CSV import. All imported rows remain drafts; no affiliate links are created.
+function parseCsv(text){
+ const rows=[];let row=[],field="",quoted=false;
+ for(let i=0;i<text.length;i++){const c=text[i],n=text[i+1];
+  if(quoted){if(c==='"'&&n==='"'){field+='"';i++;}else if(c==='"'){quoted=false;}else field+=c;}
+  else if(c==='"'){quoted=true;}else if(c===","){row.push(field);field="";}else if(c==="\\n"||c==="\\r"){if(c==="\\r"&&n==="\\n")i++;row.push(field);if(row.some(v=>v.trim()))rows.push(row);row=[];field="";}else field+=c;
+ }
+ if(quoted)throw new Error("CSV contains an unclosed quoted field.");
+ row.push(field);if(row.some(v=>v.trim()))rows.push(row);
+ if(!rows.length)throw new Error("CSV is empty.");
+ const headers=rows.shift().map(x=>x.trim().replace(/^\\uFEFF/,""));
+ return rows.map((cells,index)=>{const obj={};headers.forEach((h,i)=>obj[h]=(cells[i]||"").trim());obj.__row=index+2;return obj;});
+}
+$("bulkImportForm")?.addEventListener("submit",async e=>{
+ e.preventDefault();const status=$("bulkImportMessage"),file=$("bulkCsv").files[0];if(!file)return;
+ status.textContent="Reading CSV…";
+ try{
+  const records=parseCsv(await file.text());
+  const required=["name_en","name_te","name_hi","category_id","brand","model","description_en","description_te","description_hi","price_inr","seller","source_url"];
+  const allowed=["electronics","home-kitchen","smart-home","personal-care","fashion-lifestyle"];
+  const invalid=records.filter(r=>required.some(k=>!r[k])||!allowed.includes(r.category_id)||!Number.isFinite(Number(r.price_inr))||Number(r.price_inr)<0||!/^https:\\/\\//i.test(r.source_url));
+  if(invalid.length){throw new Error("Check CSV rows "+invalid.map(r=>r.__row).join(", ")+". Required fields, category, non-negative price and HTTPS source URL must be valid.");}
+  const {data:auth,error:authError}=await db.auth.getUser();if(authError||!auth.user)throw new Error("Session expired. Sign in again.");
+  let created=0,failed=[];
+  for(const r of records){
+   const slug=(r.slug||r.name_en).toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")+"-"+Date.now().toString(36)+"-"+created;
+   const {data:p,error:pe}=await db.from("products").insert({slug,category_id:r.category_id,brand:r.brand||null,model:r.model||null,image_url:r.image_url||null,created_by:auth.user.id,status:"draft"}).select().single();
+   if(pe){failed.push("row "+r.__row+": "+pe.message);continue;}
+   const translations=[["en","name_en","description_en"],["te","name_te","description_te"],["hi","name_hi","description_hi"]].map(([language,n,d])=>({product_id:p.id,language,name:r[n],description:r[d],short_description:r[d].slice(0,180)}));
+   const {error:te}=await db.from("product_translations").insert(translations);
+   if(te){await db.from("products").delete().eq("id",p.id);failed.push("row "+r.__row+": "+te.message);continue;}
+   const {error:pr}=await db.from("product_prices").insert({product_id:p.id,amount:Number(r.price_inr),currency:"INR",seller:r.seller,source_url:r.source_url,checked_by:auth.user.id});
+   if(pr){await db.from("product_translations").delete().eq("product_id",p.id);await db.from("products").delete().eq("id",p.id);failed.push("row "+r.__row+": "+pr.message);continue;}
+   created++;
+  }
+  status.textContent="Imported "+created+" draft product(s). "+(failed.length?"Failed: "+failed.join(" | "):"All rows imported successfully.")+" No products were published and no affiliate links were created.";
+  $("bulkCsv").value="";loadProducts();
+ }catch(err){status.textContent=err.message;}
+});
+
 db.auth.getSession().then(({data})=>{if(data.session){login.hidden=true;app.hidden=false;loadProducts();loadOps();}});
 
 async function loadOps(){await Promise.all([loadProgrammes(),loadPriceQueue(),loadRevenue()]);}
