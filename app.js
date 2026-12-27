@@ -38,7 +38,7 @@ async function loadCatalogue(){
   const pick=k=>Object.fromEntries(["en","te","hi"].map(l=>[l,translations[l]?.[k]||translations.en?.[k]||""]));
   const current=(p.product_prices||[]).sort((a,b)=>b.checked_at.localeCompare(a.checked_at))[0];
   const link=(p.affiliate_links||[]).find(x=>x.status==="approved");
-  return {id:p.id,category:p.category_id,brand:p.brand,name:pick("name"),description:pick("description"),pros:["en","te","hi"].map(l=>translations[l]?.pros||[]).find(x=>x.length)||[],cons:["en","te","hi"].map(l=>translations[l]?.cons||[]).find(x=>x.length)||[],specifications:translations.en?.specifications||{},price:current?{amount:current.amount,currency:current.currency,checkedAt:current.checked_at}:null,affiliateUrl:link?.url||null,status:"approved",imageUrl:p.image_url};
+  return {id:p.id,category:p.category_id,brand:p.brand,name:pick("name"),description:pick("description"),pros:(translations.en?.pros||[]).map((_,i)=>({en:translations.en?.pros?.[i]||"",te:translations.te?.pros?.[i]||translations.en?.pros?.[i]||"",hi:translations.hi?.pros?.[i]||translations.en?.pros?.[i]||""})),cons:(translations.en?.cons||[]).map((_,i)=>({en:translations.en?.cons?.[i]||"",te:translations.te?.cons?.[i]||translations.en?.cons?.[i]||"",hi:translations.hi?.cons?.[i]||translations.en?.cons?.[i]||""})),specifications:translations.en?.specifications||{},price:current?{amount:current.amount,currency:current.currency,checkedAt:current.checked_at}:null,affiliateUrl:link?.url||null,status:"approved",imageUrl:p.image_url};
  });
  render();
 }
