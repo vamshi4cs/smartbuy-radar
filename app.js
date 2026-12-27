@@ -27,4 +27,19 @@ function compare(){const chosen=products.filter(p=>selected.includes(p.id)&&p.st
 search.oninput=render;category.onchange=render;sort.onchange=render;
 document.querySelectorAll(".category-filter").forEach(b=>b.onclick=()=>{category.value=b.dataset.category;render();document.getElementById("products").scrollIntoView({behavior:"smooth"});});
 document.getElementById("compareOpen").onclick=compare;document.getElementById("compareClear").onclick=()=>{selected=[];render();};document.getElementById("dialogClose").onclick=()=>dialog.hidden=true;dialog.onclick=e=>{if(e.target===dialog)dialog.hidden=true;};
-fetch("products.json").then(r=>r.json()).then(d=>{products=Array.isArray(d.products)?d.products:[];render();}).catch(()=>{products=[];render();});
+async function loadCatalogue(){
+ const cfg=window.SMARTBUY_SUPABASE||{};
+ if(!cfg.url||!cfg.anonKey||cfg.anonKey.includes("YOUR_")||!window.supabase){products=[];render();return;}
+ const client=window.supabase.createClient(cfg.url,cfg.anonKey);
+ const {data,error}=await client.from("products").select("id,category_id,brand,model,image_url,product_translations(language,name,description,pros,cons,specifications),product_prices(amount,currency,checked_at,seller),affiliate_links(url,status)").eq("status","approved");
+ if(error){console.error("SmartBuy catalogue:",error.message);products=[];render();return;}
+ products=(data||[]).map(p=>{
+  const translations={};(p.product_translations||[]).forEach(t=>{translations[t.language]={name:t.name,description:t.description,pros:t.pros||[],cons:t.cons||[],specifications:t.specifications||{}};});
+  const pick=k=>Object.fromEntries(["en","te","hi"].map(l=>[l,translations[l]?.[k]||translations.en?.[k]||""]));
+  const current=(p.product_prices||[]).sort((a,b)=>b.checked_at.localeCompare(a.checked_at))[0];
+  const link=(p.affiliate_links||[]).find(x=>x.status==="approved");
+  return {id:p.id,category:p.category_id,brand:p.brand,name:pick("name"),description:pick("description"),pros:["en","te","hi"].map(l=>translations[l]?.pros||[]).find(x=>x.length)||[],cons:["en","te","hi"].map(l=>translations[l]?.cons||[]).find(x=>x.length)||[],specifications:translations.en?.specifications||{},price:current?{amount:current.amount,currency:current.currency,checkedAt:current.checked_at}:null,affiliateUrl:link?.url||null,status:"approved",imageUrl:p.image_url};
+ });
+ render();
+}
+loadCatalogue();
